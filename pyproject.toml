@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "api-bola-scan"
+version = "0.1.0"
+description = "API security tester — finds BOLA/IDOR, broken auth and excessive data exposure with safe unauthenticated probes."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Lavish Gangwar" }]
+keywords = ["api-security", "bola", "idor", "appsec", "pentesting"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+]
+
+[project.scripts]
+api-bola-scan = "api_bola_scan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
