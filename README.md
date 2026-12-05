@@ -11,6 +11,10 @@
 `api-bola-scan` is a small CLI (Python 3.11+, standard library only) that you point at a live API. It makes **read-only, unauthenticated GET requests** and checks for the most common API flaws:
 
 - **BOLA / IDOR** — Broken Object Level Authorization, OWASP API Security #1. It fetches the same resource type with different IDs (e.g. `/api/users/1` vs `/api/users/2`) without any token and checks whether another user's data comes back.
+- **Nested-resource BOLA** — the same child record served under different parent users (e.g. `/api/users/2/orders/1` returning user 1's order), which means the parent scope is not enforced.
+- **Query-parameter IDOR** — object references in query strings (`/api/orders?user_id=1` vs `?user_id=2`) returning different users' records without authentication.
+- **List-vs-detail field gap** — a list endpoint exposing sensitive fields (e.g. `password_hash`) that the detail endpoint for the same resource withholds.
+- **Unauthenticated user context** — `/api/me` or `/api/profile` returning a specific user's record with no credentials at all.
 - **Broken authentication** — sensitive endpoints (`/api/admin`, `/api/settings`, …) returning `200` with no credentials at all.
 - **Excessive data exposure** — responses leaking password hashes (bcrypt/Argon2), JWTs, API keys, private keys, or national-ID values.
 - **Verbose error disclosure** — stack traces, SQL errors, exception classes, or server file paths in error responses.
@@ -62,15 +66,30 @@ Real output from running the scanner against the local test fixture API bundled 
 ```text
 $ api-bola-scan http://127.0.0.1:8765 --delay 0
 api-bola-scan 0.1.0 — target: http://127.0.0.1:8765
-Routes checked: 26
-Findings: 6 (worst severity: High)
+Routes checked: 70
+Findings: 11 (worst severity: High)
 
 [High] bola_idor — /api/users/{id}
   BOLA/IDOR (OWASP API #1): distinct user records returned unauthenticated for ids ['1', '2'] — another user's data is accessible without authorization.
   Evidence: ids ['1', '2'] returned different records (ids [1, 2])
+[High] nested_bola — /api/users/{id}/orders/{orderId}
+  Nested BOLA/IDOR (OWASP API #1): the same child record (id 1, owner 1) is returned under different parent ids ['1', '2'] — the parent scope is not enforced, so another user's nested resource is accessible without authorization.
+  Evidence: GET /api/users/{id}/orders/{orderId} with parent ids ['1', '2'] all returned record id 1 owned by 1
+[High] query_param_idor — /api/orders?user_id=
+  Query-parameter IDOR (OWASP API #1): changing `user_id` returns different users' records without authentication — the object reference in the query string is not authorized.
+  Evidence: GET /api/orders?user_id=<id> for ids ['1', '2'] returned distinct records referencing each requested id
+[High] list_detail_field_gap — /api/users
+  Excessive data exposure (OWASP API #3): the list endpoint /api/users exposes the sensitive field 'password_hash', which the detail endpoint /api/users/1 does not return — list responses leak more than the API intends to expose.
+  Evidence: GET /api/users -> 200 includes 'password_hash'; GET /api/users/1 -> 200 does not
+[High] unauthenticated_user_context — /api/profile
+  Broken authentication: user-context endpoint returns a specific user's record (id 1) with no credentials supplied.
+  Evidence: GET /api/profile -> 200 unauthenticated, record id 1
 [High] excessive_data_exposure — /api/profile
   Response contains a bcrypt password hash.
   Evidence: GET /api/profile -> 200, pattern: bcrypt hash
+[High] unauthenticated_user_context — /api/me
+  Broken authentication: user-context endpoint returns a specific user's record (id 1) with no credentials supplied.
+  Evidence: GET /api/me -> 200 unauthenticated, record id 1
 [High] broken_authentication — /api/admin
   Broken authentication: sensitive endpoint returns 200 with no credentials supplied.
   Evidence: GET /api/admin -> 200 unauthenticated
@@ -91,8 +110,8 @@ And the same run with `--json` (excerpt — full JSON in the test suite):
 ```json
 {
   "target": "http://127.0.0.1:8765",
-  "routes_checked": 26,
-  "finding_count": 6,
+  "routes_checked": 70,
+  "finding_count": 11,
   "worst_severity": "High",
   "errors": 0
 }
@@ -102,26 +121,30 @@ And the same run with `--json` (excerpt — full JSON in the test suite):
 
 1. **Route discovery** — parses an OpenAPI (v2/v3) JSON spec when `--spec` is given, otherwise probes common REST patterns (`/api/users/{id}`, `/api/orders/{id}`, `/api/admin`, `/api/profile`, …).
 2. **ID enumeration probes** — fetches each ID-parameterised route with several IDs and no auth, then compares the returned records.
-3. **Response analysis** — regex analysers scan every response for hashes, tokens, secrets, PII, and verbose error text.
-4. **Severity grading** — findings are sorted worst-first; the exit code reflects the result.
+3. **Nested-resource probes** — fetches the same child id under different parent ids (`/api/users/1/orders/1` vs `/api/users/2/orders/1`) and flags it only when the same owned record comes back under both parents.
+4. **Query-parameter probes** — fetches collection endpoints with different reference values (`?user_id=1` vs `?user_id=2`) and flags it only when the responses are distinct and each references its requested id; an ignored parameter returns identical bodies and stays silent.
+5. **List-vs-detail comparison** — compares the field sets of a list endpoint and its detail endpoint and flags sensitive fields the list exposes but the detail withholds.
+6. **Response analysis** — regex analysers scan every response for hashes, tokens, secrets, PII, and verbose error text; `/api/me` and `/api/profile` are additionally flagged when they return a specific user's record with no credentials.
+7. **Severity grading** — findings are sorted worst-first; the exit code reflects the result.
 
 A small delay between requests (`--delay`, default 0.1s) keeps the scan polite.
 
 ## Tests
 
-pytest is not installed in this environment, so the suite uses the standard library `unittest`. It spins up a local fixture API (stdlib `http.server`, in-process) with planted vulnerabilities and asserts the scanner finds each one — and that a clean endpoint is *not* flagged. No network calls to real third-party sites.
+pytest is not installed in this environment, so the suite uses the standard library `unittest`. It spins up local fixture APIs (stdlib `http.server`, in-process) — one vulnerable, one correctly-scoped — with planted vulnerabilities and asserts the scanner finds each one on the vulnerable fixture, stays silent on the clean fixture, and does not flag a clean endpoint. No network calls to real third-party sites.
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-**12 tests, 12 passing** (verified 2026-12-02, Python 3.12.3).
+**25 tests, 25 passing** (verified 2026-12-05, Python 3.12.3; pytest cross-check in a temporary venv also passes 25/25).
 
 ## Scope and limitations
 
 - **Read-only GETs only.** The scanner never writes, deletes, creates accounts, or submits forms. It cannot find vulnerabilities that only appear on POST/PUT/DELETE flows.
 - **Unauthenticated probes only.** It tests what an attacker with *no* credentials can see. Authenticated BOLA (logged in as user A, accessing user B's objects) is out of scope for this version.
 - **Pattern-based detection.** Excessive-data findings come from regex patterns (hashes, JWTs, secrets); unusual or custom formats can be missed, and a finding should always be confirmed manually before reporting.
+- **Differential checks have guards, not guarantees.** The nested, query-parameter and list/detail checks only fire on a positive differential (same owned record under two parents, distinct bodies referencing each requested id, a sensitive field in the list but not the detail). A shared or public resource that legitimately returns the same data to everyone is not flagged — but neither is a flaw the differential cannot see.
 - **Default routes are a starting point.** Without an OpenAPI spec it probes common REST patterns; unusual route shapes need `--spec`.
 - **Authorized testing only.** Only scan APIs you own or have explicit written permission to test. Unauthorised scanning may be illegal and can get accounts banned.
 

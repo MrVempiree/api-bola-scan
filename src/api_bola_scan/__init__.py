@@ -1,7 +1,8 @@
 """api-bola-scan — API security tester CLI.
 
 Safe, read-only, unauthenticated probes against a target API:
-BOLA/IDOR, broken authentication, excessive data exposure and
+BOLA/IDOR (flat, nested and query-parameter), broken authentication,
+excessive data exposure (including list-vs-detail field gaps) and
 verbose error disclosure. Stdlib only, Python 3.11+.
 """
 

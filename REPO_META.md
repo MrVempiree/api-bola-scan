@@ -15,6 +15,7 @@ write was attempted — the GitHub App cannot create repos, 403
 
 ## Test status
 
-12 tests, 12 passing (`python3 -m unittest discover -s tests -v`),
-verified locally 2026-12-02 on Python 3.12.3. pytest is not installed in
-this environment, so the suite uses stdlib `unittest`.
+25 tests, 25 passing (`python3 -m unittest discover -s tests -v`),
+verified locally 2026-12-05 on Python 3.12.3 (pytest cross-check in a
+temporary venv also passes 25/25). pytest is not installed in this
+environment, so the suite uses stdlib `unittest`.
