@@ -117,6 +117,36 @@ And the same run with `--json` (excerpt — full JSON in the test suite):
 }
 ```
 
+## Demo
+
+Run the scanner against the vulnerable fixture API bundled in `tests/`
+(loopback only — no calls to real sites):
+
+```bash
+python3 tests/capture_output.py
+```
+
+Real output, trimmed — the full run checks 70 routes and reports 11 findings:
+
+```text
+api-bola-scan 0.1.0 — target: http://127.0.0.1:34449
+Routes checked: 70
+Findings: 11 (worst severity: High)
+
+[High] bola_idor — /api/users/{id}
+  BOLA/IDOR (OWASP API #1): distinct user records returned unauthenticated for ids ['1', '2'] — another user's data is accessible without authorization.
+  Evidence: ids ['1', '2'] returned different records (ids [1, 2])
+[High] broken_authentication — /api/admin
+  Broken authentication: sensitive endpoint returns 200 with no credentials supplied.
+  Evidence: GET /api/admin -> 200 unauthenticated
+...
+(exit code: 1)
+```
+
+This proves the scanner finds real BOLA/IDOR and broken-auth flaws end to
+end over live HTTP — and the same scan of the clean fixture in `tests/`
+reports 0 findings with exit code 0.
+
 ## How it works
 
 1. **Route discovery** — parses an OpenAPI (v2/v3) JSON spec when `--spec` is given, otherwise probes common REST patterns (`/api/users/{id}`, `/api/orders/{id}`, `/api/admin`, `/api/profile`, …).
