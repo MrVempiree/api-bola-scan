@@ -54,9 +54,9 @@ def _get(url: str, timeout: float) -> tuple[int, str]:
                                  headers={"User-Agent": "api-bola-scan/0.1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, resp.read().decode("utf-8", errors="replace")
+            return resp.status, resp.read(1_048_576).decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", errors="replace")
+        return exc.code, exc.read(1_048_576).decode("utf-8", errors="replace")
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise ScanError(str(exc)) from exc
 
@@ -398,8 +398,8 @@ def scan(base_url: str, spec: str | None = None, ids: list[str] | None = None,
 
 def exit_code(report: dict) -> int:
     """0 = clean, 1 = findings, 2 = error (target unreachable / scan failed)."""
-    if report["errors"] and not report["findings"] and report["routes_checked"] == 0:
-        return 2
+    if report["errors"] and not report["findings"]:
+        return 2  # partial scan with no findings is inconclusive, not clean
     if report["findings"]:
         return 1
     return 0

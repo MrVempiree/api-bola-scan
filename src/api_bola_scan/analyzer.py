@@ -39,11 +39,41 @@ VERBOSE_ERROR_PATTERNS: list[tuple[str, str]] = [
 SEVERITY_RANK = {"Critical": 4, "High": 3, "Medium": 2, "Low": 1, "Info": 0}
 
 
+def _luhn_ok(digits: str) -> bool:
+    total, alt = 0, False
+    for ch in reversed(digits):
+        d = int(ch)
+        if alt:
+            d = d * 2 - 9 if d * 2 > 9 else d * 2
+        total += d
+        alt = not alt
+    return total % 10 == 0
+
+
+def _has_card_number(body: str) -> bool:
+    for m in re.finditer(r"\b(?:\d[ -]?){13,16}\b", body):
+        digits = re.sub(r"\D", "", m.group())
+        if 13 <= len(digits) <= 16 and _luhn_ok(digits):
+            return True
+    return False
+
+
+_PLACEHOLDER_PASSWORDS = {"required", "string", "password", "changeme",
+                          "example", "null", "true", "false", "********"}
+
+
 def analyze_body(body: str) -> list[dict]:
     """Scan a response body for sensitive-data and verbose-error patterns."""
     findings: list[dict] = []
     for name, pattern, severity, description in SENSITIVE_PATTERNS:
-        if re.search(pattern, body):
+        if name == "credit card number":
+            matched = _has_card_number(body)
+        elif name == "password field":
+            m = re.search(r'"password"\s*:\s*"([^"]{1,})"', body)
+            matched = bool(m) and m.group(1).lower() not in _PLACEHOLDER_PASSWORDS
+        else:
+            matched = bool(re.search(pattern, body))
+        if matched:
             findings.append({
                 "type": "excessive_data_exposure",
                 "check": name,
