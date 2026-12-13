@@ -167,7 +167,7 @@ pytest is not installed in this environment, so the suite uses the standard libr
 python3 -m unittest discover -s tests -v
 ```
 
-**25 tests, 25 passing** (verified 2026-12-05, Python 3.12.3; pytest cross-check in a temporary venv also passes 25/25).
+**30 tests, 30 passing** (verified 2026-12-13, Python 3.12.3, with `PYTHONPATH=src python3 -m unittest discover -s tests`).
 
 ## Scope and limitations
 
