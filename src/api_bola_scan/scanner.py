@@ -44,6 +44,16 @@ SENSITIVE_FIELD_NAMES = {
 # here with no credentials is broken authentication of its own kind.
 USER_CONTEXT_PATHS = ("/api/me", "/api/profile")
 
+# Unbounded list / pagination enumeration: a sensitive collection that
+# hands an unauthenticated caller this many records in ONE response
+# (when asked for a huge page, or when it ignores `limit` entirely)
+# allows bulk harvesting of the whole dataset. Correctly capped APIs
+# return a bounded page no matter how large `limit` is, and small
+# datasets stay silent, so neither is flagged.
+UNBOUNDED_LIST_THRESHOLD = 100
+PAGINATION_PROBE_LIMIT = 10000
+COLLECTION_ENVELOPE_KEYS = ("data", "items", "results", "records")
+
 
 class ScanError(Exception):
     """Raised when the target cannot be reached at all."""
@@ -113,6 +123,41 @@ def _top_level_fields(data) -> set[str]:
     elif isinstance(data, dict):
         fields |= set(data.keys())
     return fields
+
+
+def _collection_items(data) -> list | None:
+    """Records of a collection response, or None when it is not one.
+
+    Accepts a bare JSON list and the common envelope shapes
+    ``{"data": [...]}`` / ``{"items": [...]}`` / ``{"results": [...]}``
+    / ``{"records": [...]}``. A dict without a list under one of those
+    keys (e.g. a single record, or a ``{"total": N}`` summary) is not
+    a collection and returns None, so it can never be flagged.
+    """
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in COLLECTION_ENVELOPE_KEYS:
+            if isinstance(data.get(key), list):
+                return data[key]
+    return None
+
+
+def _is_unbounded_list(small_count: int | None,
+                       huge_count: int | None) -> bool:
+    """True when a huge-page request bulk-returns sensitive records.
+
+    Fires only when the ``?limit=10000`` response actually contains at
+    least ``UNBOUNDED_LIST_THRESHOLD`` records. That covers both
+    failure shapes: the server honours the huge limit (small page
+    stays small, huge page explodes) and the server ignores pagination
+    entirely (even ``?limit=1`` returns the whole collection). A
+    server that caps the page size, or a dataset smaller than the
+    threshold, never fires.
+    """
+    if huge_count is None or huge_count < UNBOUNDED_LIST_THRESHOLD:
+        return False
+    return True
 
 
 def _is_user_object(body: str) -> dict | None:
@@ -317,6 +362,55 @@ def scan(base_url: str, spec: str | None = None, ids: list[str] | None = None,
                 ),
                 "evidence": f"GET {resource} -> 200 includes '{field}'; "
                             f"GET {detail_path} -> 200 does not",
+            })
+
+    # --- Unbounded list / pagination enumeration --------------------------
+    # Ask each sensitive collection for a 1-record page and then a huge
+    # page, unauthenticated. Fire (Medium, OWASP API #4 unrestricted
+    # resource consumption / bulk data harvesting) only when the huge
+    # page actually returns >= UNBOUNDED_LIST_THRESHOLD records: the
+    # server either honours an unbounded `limit` or ignores pagination
+    # altogether. Page-size-capped APIs and small datasets stay silent.
+    for resource in LIST_RESOURCES:
+        counts: dict[str, int | None] = {}
+        for label, limit in (("small", 1), ("huge", PAGINATION_PROBE_LIMIT)):
+            probe_path = f"{resource}?limit={limit}"
+            try:
+                status, body = _get(base_url + probe_path, timeout)
+            except ScanError:
+                errors += 1
+                counts[label] = None
+                continue
+            time.sleep(delay)
+            checked.append({"path": probe_path, "status": status})
+            items = _collection_items(_parse_json(body)) \
+                if status == 200 else None
+            counts[label] = len(items) if items is not None else None
+        if _is_unbounded_list(counts["small"], counts["huge"]):
+            ignored = (counts["small"] is not None
+                       and counts["small"] >= UNBOUNDED_LIST_THRESHOLD)
+            shape = ("pagination is ignored entirely — even ?limit=1 "
+                     f"returned {counts['small']} records"
+                     if ignored else
+                     "the server honours an unbounded page size")
+            findings.append({
+                "type": "unbounded_list_enumeration",
+                "check": "collection returns bulk records in one response",
+                "severity": "Medium",
+                "path": resource,
+                "description": (
+                    "Unbounded list enumeration (OWASP API #4): "
+                    f"GET {resource}?limit={PAGINATION_PROBE_LIMIT} "
+                    f"returned {counts['huge']} records in a single "
+                    "unauthenticated response — " + shape + ", so the "
+                    "whole collection can be harvested in bulk. Cap "
+                    "the page size server-side and require auth."
+                ),
+                "evidence": f"GET {resource}?limit=1 -> "
+                            f"{counts['small']} records; "
+                            f"GET {resource}?limit="
+                            f"{PAGINATION_PROBE_LIMIT} -> "
+                            f"{counts['huge']} records",
             })
 
     # --- Per-route checks: broken auth, excessive data, verbose errors ---
