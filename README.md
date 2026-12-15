@@ -14,6 +14,7 @@
 - **Nested-resource BOLA** — the same child record served under different parent users (e.g. `/api/users/2/orders/1` returning user 1's order), which means the parent scope is not enforced.
 - **Query-parameter IDOR** — object references in query strings (`/api/orders?user_id=1` vs `?user_id=2`) returning different users' records without authentication.
 - **List-vs-detail field gap** — a list endpoint exposing sensitive fields (e.g. `password_hash`) that the detail endpoint for the same resource withholds.
+- **Unbounded list / pagination enumeration** — a sensitive collection (`/api/users`, `/api/orders`, `/api/invoices`, `/api/customers`, `/api/accounts`) returning 100+ records in a single unauthenticated response when asked for a huge page (`?limit=10000`), or ignoring `limit` entirely, so the whole dataset can be harvested in bulk (OWASP API #4). Page-size-capped APIs and small datasets are not flagged.
 - **Unauthenticated user context** — `/api/me` or `/api/profile` returning a specific user's record with no credentials at all.
 - **Broken authentication** — sensitive endpoints (`/api/admin`, `/api/settings`, …) returning `200` with no credentials at all.
 - **Excessive data exposure** — responses leaking password hashes (bcrypt/Argon2), JWTs, API keys, private keys, or national-ID values.
@@ -66,7 +67,7 @@ Real output from running the scanner against the local test fixture API bundled 
 ```text
 $ api-bola-scan http://127.0.0.1:8765 --delay 0
 api-bola-scan 0.1.0 — target: http://127.0.0.1:8765
-Routes checked: 70
+Routes checked: 80
 Findings: 11 (worst severity: High)
 
 [High] bola_idor — /api/users/{id}
@@ -110,7 +111,7 @@ And the same run with `--json` (excerpt — full JSON in the test suite):
 ```json
 {
   "target": "http://127.0.0.1:8765",
-  "routes_checked": 70,
+  "routes_checked": 80,
   "finding_count": 11,
   "worst_severity": "High",
   "errors": 0
@@ -126,11 +127,11 @@ Run the scanner against the vulnerable fixture API bundled in `tests/`
 python3 tests/capture_output.py
 ```
 
-Real output, trimmed — the full run checks 70 routes and reports 11 findings:
+Real output, trimmed — the full run checks 80 routes and reports 11 findings:
 
 ```text
 api-bola-scan 0.1.0 — target: http://127.0.0.1:34449
-Routes checked: 70
+Routes checked: 80
 Findings: 11 (worst severity: High)
 
 [High] bola_idor — /api/users/{id}
@@ -154,8 +155,9 @@ reports 0 findings with exit code 0.
 3. **Nested-resource probes** — fetches the same child id under different parent ids (`/api/users/1/orders/1` vs `/api/users/2/orders/1`) and flags it only when the same owned record comes back under both parents.
 4. **Query-parameter probes** — fetches collection endpoints with different reference values (`?user_id=1` vs `?user_id=2`) and flags it only when the responses are distinct and each references its requested id; an ignored parameter returns identical bodies and stays silent.
 5. **List-vs-detail comparison** — compares the field sets of a list endpoint and its detail endpoint and flags sensitive fields the list exposes but the detail withholds.
-6. **Response analysis** — regex analysers scan every response for hashes, tokens, secrets, PII, and verbose error text; `/api/me` and `/api/profile` are additionally flagged when they return a specific user's record with no credentials.
-7. **Severity grading** — findings are sorted worst-first; the exit code reflects the result.
+6. **Pagination probes** — asks each sensitive collection for `?limit=1` and then `?limit=10000` and flags it only when the huge page actually returns 100+ records (unbounded page size honoured, or pagination ignored entirely); capped pages and small datasets stay silent.
+7. **Response analysis** — regex analysers scan every response for hashes, tokens, secrets, PII, and verbose error text; `/api/me` and `/api/profile` are additionally flagged when they return a specific user's record with no credentials.
+8. **Severity grading** — findings are sorted worst-first; the exit code reflects the result.
 
 A small delay between requests (`--delay`, default 0.1s) keeps the scan polite.
 
@@ -167,7 +169,7 @@ pytest is not installed in this environment, so the suite uses the standard libr
 python3 -m unittest discover -s tests -v
 ```
 
-**30 tests, 30 passing** (verified 2026-12-13, Python 3.12.3, with `PYTHONPATH=src python3 -m unittest discover -s tests`).
+**43 tests, 43 passing** (verified 2026-12-15, Python 3.12.3, with `PYTHONPATH=src python3 -m unittest discover -s tests`).
 
 ## Scope and limitations
 
