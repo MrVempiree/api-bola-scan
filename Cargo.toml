@@ -1,0 +1,8 @@
+[package]
+name = "api-bola-scan"
+version = "0.1.0"
+edition = "2021"
+description = "BOLA/IDOR and broken-auth API scanner in Rust, zero dependencies"
+license = "MIT"
+
+[dependencies]
