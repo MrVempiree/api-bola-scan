@@ -6,7 +6,17 @@ excessive data exposure with safe, read-only, unauthenticated GET probes.
 Single binary, no runtime dependencies.
 
 > **Authorised use only.** Only scan APIs you own or are explicitly
-> authorised to test. See [SECURITY.md](SECURITY.md).
+> authorised to test. See [Responsible use](#responsible-use) and
+> [SECURITY.md](SECURITY.md).
+
+## Problem
+
+APIs routinely check *who you are* but forget to check *whether this
+object belongs to you* — Broken Object Level Authorization (BOLA/IDOR),
+the #1 risk on the OWASP API Security Top 10. Changing an ID in the URL
+can hand over someone else's account, order or invoice. api-bola-scan
+automates that check safely: read-only, unauthenticated GET probes, no
+writes, no login.
 
 ## Checks
 
@@ -25,10 +35,20 @@ Single binary, no runtime dependencies.
 Resources probed: users, orders, invoices, documents, accounts, customers,
 tickets, profiles. Requests are capped (200) and delayed by default.
 
-## Usage
+## Install
+
+Requires a Rust toolchain (cargo); HTTPS targets also need `curl` on
+PATH (see [Limitations](#limitations)). Zero cargo dependencies.
 
 ```bash
+git clone https://github.com/MrVempiree/api-bola-scan.git
+cd api-bola-scan
 cargo build --release
+```
+
+## Quick start
+
+```bash
 ./target/release/api-bola-scan http://127.0.0.1:8765
 ./target/release/api-bola-scan http://staging.example.com --ids 1,2,3 --json
 ./target/release/api-bola-scan http://staging.example.com --delay-ms 500 --timeout 5
@@ -36,7 +56,7 @@ cargo build --release
 
 Exit codes: `0` clean, `1` findings, `2` error/unreachable.
 
-## Demo
+## Example
 
 Real output captured on 2026-12-21 against a deliberately vulnerable
 local test fixture on `127.0.0.1` (no external target was scanned),
@@ -85,6 +105,15 @@ cargo test
 
 Offline integration tests run a local fixture API (vulnerable and
 hardened modes) on localhost. No live third-party calls.
+
+## Responsible use
+
+Only scan APIs you own or have explicit, written permission to test
+(for example, an in-scope bug-bounty target). The probes are read-only
+GETs, but unauthorised scanning may still be illegal in your
+jurisdiction and can get accounts banned. Confirm every finding
+manually before reporting it, and never use a finding to access data
+beyond what proving the issue requires.
 
 ## License
 
