@@ -38,19 +38,31 @@ Exit codes: `0` clean, `1` findings, `2` error/unreachable.
 
 ## Demo
 
-*Illustrative example only — shortened output against a deliberately
-vulnerable local test fixture, not a scan of any real service:*
+Real output captured on 2026-12-21 against a deliberately vulnerable
+local test fixture on `127.0.0.1` (no external target was scanned),
+trimmed as marked:
 
 ```text
-$ api-bola-scan http://127.0.0.1:8765 --delay-ms 0
+$ cargo run --quiet -- http://127.0.0.1:8765 --delay-ms 0
 api-bola-scan — target: http://127.0.0.1:8765
-Requests: 61
-Findings: 7
+Requests: 42
+Findings: 14
 
 [High] bola_idor — /api/users/{id}
   Evidence: distinct records returned unauthenticated for ids ["1", "2"]
   Fix: Require authentication and check object ownership on every request.
-...
+
+[High] broken_authentication — /api/admin
+  Evidence: sensitive endpoint returned 200 unauthenticated (15 bytes)
+  Fix: Require authentication and authorisation on sensitive endpoints.
+
+[High] excessive_data_exposure — /api/users
+  Evidence: GET /api/users -> 200 contains bcrypt password hash (value redacted)
+  Fix: Never return hashes, tokens or secret fields in API responses.
+
+... (11 more findings trimmed)
+$ echo $?
+1
 ```
 
 ## Limitations
